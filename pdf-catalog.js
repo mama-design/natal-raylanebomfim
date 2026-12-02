@@ -33,3 +33,39 @@ for(let page=1;page<=22;page++){
   if(page===1){pdfCatalog.append(countdown);const hint=document.createElement('p');hint.className='pdf-hint';hint.innerHTML=`${cartIcon}<span>Toque no carrinho ao lado de cada produto para montar sua encomenda.</span>`;pdfCatalog.append(hint);}
   if(page===2)pdfCatalog.append(mobileNav);
 }
+
+
+/* Public availability: only the catalog's SKU and availability are exposed. */
+const availabilityEndpoint="https://yfvxetjdlwmnjgdsjify.supabase.co/rest/v1/products?select=sku,available&campaign_id=eq.natal-2026";
+const availabilityKey="sb_publishable_PRdkOV_-0xuLbWXYmfsu0Q_bVqJ8apS";
+let liveAvailability=new Map(),availabilityFresh=false,availabilityInFlight=null,checkoutVerified=false;
+const availableButtons=[...document.querySelectorAll('.pdf-add')];
+const availabilityIndices=Object.values(pageProducts).flat().map(([i])=>i);
+function applyAvailability(){
+  availableButtons.forEach((b,j)=>{const i=availabilityIndices[j],closed=liveAvailability.get('natal-2026-'+i)===false;
+    b.disabled=closed;b.classList.toggle('is-sold-out',closed);b.innerHTML=closed?'<span style="font-size:10px;font-weight:700;line-height:1.1">Esgotado</span>':cartIcon;
+    b.title=closed?'Produto esgotado':'Adicionar '+products[i].name;b.setAttribute('aria-label',closed?products[i].name+' — Esgotado':'Adicionar '+products[i].name+' ao carrinho');
+    if(closed){b.style.background='#9d3b3b';b.style.opacity='1';b.style.padding='3px';b.style.color='#fff'}else{b.style.background='';b.style.opacity='';b.style.padding='';b.style.color=''}
+  });
+}
+async function refreshAvailability(){
+ if(availabilityInFlight)return availabilityInFlight;
+ availabilityInFlight=(async()=>{try{
+   const response=await fetch(availabilityEndpoint,{headers:{apikey:availabilityKey},cache:'no-store',signal:AbortSignal.timeout(5000)});
+   if(!response.ok)throw Error('Disponibilidade indisponível');
+   const data=await response.json();if(!Array.isArray(data)||data.length!==products.length)throw Error('Catálogo incompleto');
+   liveAvailability=new Map(data.map(x=>[x.sku,x.available]));availabilityFresh=true;applyAvailability();return true;
+ }catch(e){availabilityFresh=false;return false}finally{availabilityInFlight=null}})();
+ return availabilityInFlight;
+}
+availableButtons.forEach((b,j)=>{const i=availabilityIndices[j];b.onclick=async()=>{b.disabled=true;await refreshAvailability();if(liveAvailability.get('natal-2026-'+i)!==false){b.disabled=false;showSelection(i,b)}else{applyAvailability();alert('Este produto está esgotado.')}}});
+refreshAvailability();setInterval(refreshAvailability,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAvailability()});
+document.getElementById('checkout').addEventListener('submit',async e=>{
+ if(checkoutVerified){checkoutVerified=false;return;}
+ e.preventDefault();e.stopImmediatePropagation();
+ const ok=await refreshAvailability();
+ const closed=[...cart.values()].filter(l=>liveAvailability.get('natal-2026-'+l.i)===false);
+ if(closed.length){alert('Alguns produtos estão esgotados: '+closed.map(l=>products[l.i].name).join(', ')+'. Remova-os do pedido antes de enviar.');return;}
+ if(!ok&&!confirm('Não conseguimos atualizar a disponibilidade agora. Deseja enviar o pedido para a confeitaria confirmar pelo WhatsApp?'))return;
+ checkoutVerified=true;document.getElementById('checkout').requestSubmit();checkoutVerified=false;
+},true);
